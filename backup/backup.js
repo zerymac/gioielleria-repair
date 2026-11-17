@@ -251,15 +251,18 @@ async function main() {
   if (errTab) throw new Error("backup_tabelle: " + errTab.message);
   let righeTot = 0;
   for (const { tabella, pk } of tabelle) {
-    let all = [], from = 0, done = false;
+    // Pagina che si dimezza al timeout: `fatture` porta l'XML in riga (21 MB su
+    // 387 righe) e 1000 righe in un colpo sforano gli 8 s di PostgREST (14/11/2026).
+    let all = [], from = 0, done = false, page = PAGE;
     while (!done) {
-      let q = supabase.from(tabella).select("*").range(from, from + PAGE - 1);
+      let q = supabase.from(tabella).select("*").range(from, from + page - 1);
       for (const col of (pk || "").split(",").filter(Boolean)) q = q.order(col);
       const { data, error } = await q;
+      if (error && /timeout/i.test(error.message) && page > 1) { page = Math.ceil(page / 4); continue; }
       if (error) throw new Error(`Errore lettura ${tabella} (offset ${from}): ${error.message}`);
       all = all.concat(data);
-      done = data.length < PAGE;
-      from += PAGE;
+      done = data.length < page;
+      from += page;
     }
     fs.writeFileSync(path.join(gestDir, `${tabella}.json.gz`), zlib.gzipSync(JSON.stringify(all)));
     righeTot += all.length;
