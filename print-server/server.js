@@ -221,7 +221,7 @@ function initPrintQueue() {
      gestionale-web/src/lib/epsonPrinter.ts) e qui si fa solo il POST a
      fpmate.cgi — dal server sulla LAN, cosi' il browser (anche iPhone) non e'
      bloccato dal mixed-content. Richiede Node 18+ (fetch globale). */
-  const EPSON_FP_URL = (process.env.EPSON_FP_URL || 'http://192.168.1.65').replace(/\/+$/, '');
+  const EPSON_FP_URL = (process.env.EPSON_FP_URL || 'http://192.168.0.81').replace(/\/+$/, '');
   async function printEpsonReceipt(job) {
     try {
       const res = await fetch(`${EPSON_FP_URL}/cgi-bin/fpmate.cgi?devid=local_printer&timeout=10000`, {
