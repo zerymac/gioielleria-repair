@@ -76,10 +76,8 @@ const SHOP = {
   sdi:       "WP7SE2Q",
 };
 
-/* Avviso chiusura per rifacimento locali (rimuovere dopo il 21/11/2026) */
-const AVVISO_CHIUSURA = "Le ricordiamo che saremo aperti fino a domenica 4 ottobre compresa (aperti anche la domenica per la Festa Nazionale del Tartufo): sarà l'ultimo giorno utile per ritirare la riparazione. Il negozio resterà poi chiuso per rifacimento dei locali e riaprirà il 21 novembre; dopo il 4 ottobre il ritiro sarà possibile solo dal 21 novembre in poi.";
 const msgPronta = (c, numero, prezzoFinale) =>
-  `Gentile ${c.nome} ${c.cognome},\nla sua riparazione n° ${numero} è pronta per il ritiro.${prezzoFinale?`\n\nImporto da saldare: ${prezzoFinale} €`:""}\n\n${AVVISO_CHIUSURA}\n\n${SHOP.nome}\n${SHOP.indirizzo}, ${SHOP.citta}\nTel. ${SHOP.tel}`;
+  `Gentile ${c.nome} ${c.cognome},\nla sua riparazione n° ${numero} è pronta per il ritiro.${prezzoFinale?`\n\nImporto da saldare: ${prezzoFinale} €`:""}\n\n${SHOP.nome}\n${SHOP.indirizzo}, ${SHOP.citta}\nTel. ${SHOP.tel}`;
 
 const ORDER_STATUSES = {
   da_ordinare: { label:"Da ordinare", color:"#EF4444", bg:"#FEF2F2" },
