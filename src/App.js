@@ -77,7 +77,7 @@ const SHOP = {
 };
 
 const msgPronta = (c, numero, prezzoFinale) =>
-  `Gentile ${c.nome} ${c.cognome},\nla sua riparazione n° ${numero} è pronta per il ritiro.${prezzoFinale?`\n\nImporto da saldare: ${prezzoFinale} €`:""}\n\n${SHOP.nome}\n${SHOP.indirizzo}, ${SHOP.citta}\nTel. ${SHOP.tel}`;
+  `Gentile ${c.nome} ${c.cognome},\nla sua riparazione n° ${numero} è pronta per il ritiro.${prezzoFinale?`\n\nImporto da saldare: ${prezzoFinale} €`:""}\n\nLa aspettiamo in negozio.\nCordiali saluti,\n${SHOP.nome}\n${SHOP.indirizzo}, ${SHOP.citta}\nTel. ${SHOP.tel}`;
 
 const ORDER_STATUSES = {
   da_ordinare: { label:"Da ordinare", color:"#EF4444", bg:"#FEF2F2" },
