@@ -103,3 +103,36 @@ test("FIX A4 — sendBulkWA rispetta i prefissi internazionali; il nazionale nud
   expect(calls[2][0]).toBe("393331234567@c.us");   // italiano E.164
   expect(calls[3][0]).toBe("393331234567@c.us");   // italiano nazionale
 });
+
+test("FIX 09/12 — invio fallito con WhatsApp «collegato»: stato_servizi va in errore col motivo e torna ok al primo invio riuscito", async () => {
+  const ultimoStato = () => {
+    const rows = __fake.db.stato_servizi.filter((r) => r.servizio === "whatsapp");
+    return rows[rows.length - 1];
+  };
+  __fake.seed("repairs", [
+    { id: "rF", numero: "R2026-0628", descrizione: "Longines", preventivo: 260, preventivo_accettato: true, wa_accept_sent_at: null, riparazione_interna: false, eliminata: false },
+  ]);
+  __fake.seed("ddts", [
+    { id: "dF", numero: "DDT2026-0073", riparatore: { nome: "La Clessidra", telefono: "3479502422" }, riparazioni_ids: ["rF"] },
+  ]);
+  // come il 09/12/2026: WhatsApp Web collegato, ogni invio lancia «t»
+  Client.instance.sendMessage.mockImplementationOnce(async () => { throw new Error("t"); });
+
+  for (const cb of repairHandlers()) await cb({ new: { id: "rF", numero: "R2026-0628", preventivo_accettato: true } });
+  await new Promise((r) => realSetTimeout(r, 0));
+
+  const rF = __fake.db.repairs.find((r) => r.id === "rF");
+  expect(rF.wa_accept_sent_at).toBeFalsy();            // nessun invio marcato
+  expect(ultimoStato().stato).toBe("errore");          // il banner del gestionale avvisa
+  expect(ultimoStato().dettaglio).toMatch(/invio fallisce/);
+  expect(ultimoStato().dettaglio).toMatch(/R2026-0628, riparatore/);
+  expect(ultimoStato().dettaglio).toMatch(/: t\./);
+
+  // la riconciliazione riprova e stavolta WhatsApp spedisce: riparatore + negozio, stato di nuovo ok
+  for (const cb of repairHandlers()) await cb({ new: { id: "rF", numero: "R2026-0628", preventivo_accettato: true } });
+  await new Promise((r) => realSetTimeout(r, 0));
+  const toRipF = Client.instance.sendMessage.mock.calls.filter(([to, msg]) => to === "393479502422@c.us" && msg.includes("R2026-0628"));
+  expect(toRipF).toHaveLength(2);                      // 1 fallito + 1 riuscito
+  expect(__fake.db.repairs.find((r) => r.id === "rF").wa_accept_sent_at).toBeTruthy();
+  expect(ultimoStato().stato).toBe("ok");
+});
