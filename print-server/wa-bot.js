@@ -18,6 +18,35 @@ let waReady         = false;
 let realtimeStarted = false;
 let reconcileTimer = null;
 
+/* Stato per il gestionale (tabella stato_servizi): assegnata in initWABot,
+   dove c'e' il client Supabase. Prima e' un no-op. */
+let segnaStato = async () => {};
+let invioInErrore = false;
+
+/* ── Unico punto di invio ──
+   WhatsApp Web puo' risultare «collegato» e pero' rifiutare ogni invio (es.
+   09/12/2026: errore «t» dal codice minimizzato di WhatsApp, build web ormai
+   vecchia): il banner del gestionale diceva «ok» mentre non partiva nulla.
+   Qui un invio fallito porta stato_servizi in errore, col motivo; il primo
+   invio riuscito riporta «ok». L'errore viene rilanciato: i chiamanti
+   decidono (riconciliazione fra 5 min, wa_jobs in errore). */
+async function inviaWA(phone, testo, cosa) {
+  try {
+    await waClient.sendMessage(phone, testo);
+    if (invioInErrore) {
+      invioInErrore = false;
+      segnaStato('ok').catch(() => {});
+    }
+  } catch (e) {
+    invioInErrore = true;
+    const msg = e && e.message ? e.message : String(e);
+    segnaStato('errore', `WhatsApp collegato ma l'invio fallisce (${cosa}): ${msg}. `
+      + 'Probabile aggiornamento di WhatsApp Web non supportato: controllare il log del print server '
+      + 'e aggiornare whatsapp-web.js. I messaggi restano in coda e ripartono da soli appena torna a funzionare.').catch(() => {});
+    throw e;
+  }
+}
+
 /* ── Delay casuale per evitare rilevamento spam da WhatsApp ── */
 const waDelay = () => new Promise(r => setTimeout(r, 8000 + Math.random() * 7000));
 
@@ -146,7 +175,7 @@ async function handleAccepted(supabase, repairId) {
         const shopPhone = formatPhone(shopTel);
         if (shopPhone) {
           await waDelay();
-          await waClient.sendMessage(shopPhone, buildAcceptShopMessage(repair));
+          await inviaWA(shopPhone, buildAcceptShopMessage(repair), `accettazione ${repair.numero}, negozio`);
           console.log(`✅ WA accettazione inviato al negozio per ${repair.numero}`);
         }
       }
@@ -159,7 +188,7 @@ async function handleAccepted(supabase, repairId) {
       const phone = formatPhone(riparatore.telefono);
       if (phone) {
         await waDelay();
-        await waClient.sendMessage(phone, buildAcceptMessage(repair, riparatore));
+        await inviaWA(phone, buildAcceptMessage(repair, riparatore), `accettazione ${repair.numero}, riparatore`);
         console.log(`✅ WA accettazione inviato a ${riparatore.nome} per ${repair.numero}`);
       }
     } else {
@@ -171,7 +200,7 @@ async function handleAccepted(supabase, repairId) {
       const shopPhone = formatPhone(shopTel);
       if (shopPhone) {
         await waDelay();
-        await waClient.sendMessage(shopPhone, buildAcceptShopMessage(repair));
+        await inviaWA(shopPhone, buildAcceptShopMessage(repair), `accettazione ${repair.numero}, negozio`);
         console.log(`✅ WA accettazione inviato al negozio per ${repair.numero} (esterna)`);
       }
     }
@@ -208,7 +237,7 @@ async function handleDeclined(supabase, repairId) {
         const shopPhone = formatPhone(shopTel);
         if (shopPhone) {
           await waDelay();
-          await waClient.sendMessage(shopPhone, buildDeclineShopMessage(repair));
+          await inviaWA(shopPhone, buildDeclineShopMessage(repair), `disdetta ${repair.numero}, negozio`);
           console.log(`✅ WA disdetta inviato al negozio per ${repair.numero}`);
         }
       } else {
@@ -220,7 +249,7 @@ async function handleDeclined(supabase, repairId) {
         const phone = formatPhone(riparatore.telefono);
         if (phone) {
           await waDelay();
-          await waClient.sendMessage(phone, buildDeclineRepairerMessage(repair, riparatore));
+          await inviaWA(phone, buildDeclineRepairerMessage(repair, riparatore), `disdetta ${repair.numero}, riparatore`);
           console.log(`✅ WA disdetta inviato a ${riparatore.nome} per ${repair.numero}`);
         }
       }
@@ -229,7 +258,7 @@ async function handleDeclined(supabase, repairId) {
         const shopPhone = formatPhone(shopTel);
         if (shopPhone) {
           await waDelay();
-          await waClient.sendMessage(shopPhone, buildDeclineShopMessage(repair));
+          await inviaWA(shopPhone, buildDeclineShopMessage(repair), `disdetta ${repair.numero}, negozio`);
           console.log(`✅ WA disdetta inviato al negozio per ${repair.numero} (esterna)`);
         }
       }
@@ -357,7 +386,7 @@ function initWaJobsQueue(supabase) {
     }
     try {
       await waDelay()
-      await waClient.sendMessage(phone, job.messaggio)
+      await inviaWA(phone, job.messaggio, `wa_jobs ${job.tipo}`)
       await supabase.from('wa_jobs').update({ stato: 'sent', sent_at: new Date().toISOString(), errore: null }).eq('id', job.id)
       console.log(`✅ wa_jobs ${job.tipo} inviato a ${job.telefono}`)
     } catch (e) {
@@ -419,13 +448,17 @@ function initWABot() {
   waClient = new Client({
     authStrategy: new LocalAuth({ dataPath: path.join(__dirname, '.wwebjs_auth') }),
     puppeteer: { headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'], timeout: 120000 },
-    /* Versione di WhatsApp Web bloccata (08/09/2026): le build successive
-       hanno rinominato `_serialized` in `$1` e whatsapp-web.js 1.34.7 non le
-       regge (invio fallisce con errore "r", avvio con "Execution context was
-       destroyed"). La build e' servita dalla cache locale .wwebjs_cache/.
-       Quando esce una release della libreria che le supporta, togliere il pin. */
-    webVersion: process.env.WA_WEB_VERSION || '2.3000.1046900546',
-    webVersionCache: { type: 'local', path: path.join(__dirname, '.wwebjs_cache'), strict: true },
+    /* Versione di WhatsApp Web: di norma quella corrente servita da WhatsApp.
+       Dal 08/09/2026 al 09/12/2026 era bloccata alla build 2.3000.1046900546
+       (whatsapp-web.js 1.34.7 non reggeva la rinomina `_serialized` → `$1`);
+       il 09/12 WhatsApp ha smesso di far spedire quella build (errore «t» su
+       ogni invio, bot «collegato»). whatsapp-web.js 1.34.8 supporta la
+       rinomina, quindi niente pin. Per bloccare di nuovo una build in
+       emergenza: WA_WEB_VERSION=<build> nel .env (cache locale, strict). */
+    ...(process.env.WA_WEB_VERSION ? {
+      webVersion: process.env.WA_WEB_VERSION,
+      webVersionCache: { type: 'local', path: path.join(__dirname, '.wwebjs_cache'), strict: true },
+    } : {}),
   });
 
   /* Stato per il gestionale (tabella stato_servizi, migration 161): il banner
@@ -434,12 +467,12 @@ function initWABot() {
      gestionale capisce che il print server e' spento. Su DB vecchio (tabella
      assente) si logga e basta. */
   let statoCorrente = { stato: 'errore', dettaglio: 'Avvio in corso', qr: null };
-  async function segnaStato(stato, dettaglio = null, qr = null) {
+  segnaStato = async (stato, dettaglio = null, qr = null) => {
     statoCorrente = { stato, dettaglio, qr };
     const { error } = await supabase.from('stato_servizi')
       .upsert({ servizio: 'whatsapp', stato, dettaglio, qr, aggiornato_at: new Date().toISOString() });
     if (error) console.warn(`⚠️  stato_servizi non aggiornato (${error.message})`);
-  }
+  };
   setInterval(() => segnaStato(statoCorrente.stato, statoCorrente.dettaglio, statoCorrente.qr).catch(() => {}), 60 * 1000);
 
   /* Dopo il collegamento WhatsApp Web ricarica la pagina; la libreria si
@@ -534,7 +567,7 @@ async function sendBulkWA(messages) {
     if (!phone) { failed++; continue; }
     try {
       await waDelay();
-      await waClient.sendMessage(phone, messaggio);
+      await inviaWA(phone, messaggio, 'invio massivo');
       console.log(`✅ WA bulk inviato a ${telefono}`);
       sent++;
     } catch (e) {
