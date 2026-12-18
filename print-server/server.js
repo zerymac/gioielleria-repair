@@ -286,15 +286,34 @@ function initPrintQueue() {
     for (const row of (data || [])) { const j = await claim(row.id); if (j) await renderAndPrint(j); }
   }
 
-  supabase.channel('print-jobs')
-    .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'print_jobs' },
-        async pl => { const j = await claim(pl.new.id); if (j) await renderAndPrint(j); })
-    .subscribe(st => console.log(st === 'SUBSCRIBED' ? '📡 print_jobs — in ascolto cartellini' : `⚠️  print_jobs Realtime: ${st}`));
+  /* Realtime caduto (CHANNEL_ERROR) non sempre si riaggancia da solo: visto
+     restare giu' per giorni, con la coda servita solo dal polling (~1 s in
+     piu' a stampa). Al primo stato non buono si butta il canale e se ne apre
+     uno nuovo, col nome diverso perche' supabase.channel() riusa l'omonimo. */
+  let canale = null, riaggancio = null;
+  function ascolta() {
+    const ch = supabase.channel(`print-jobs-${Date.now()}`)
+      .on('postgres_changes', { event: 'INSERT', schema: 'public', table: 'print_jobs' },
+          async pl => { const j = await claim(pl.new.id); if (j) await renderAndPrint(j); });
+    canale = ch;
+    ch.subscribe(st => {
+      if (ch !== canale) return; /* canale gia' buttato: il suo CLOSED non conta */
+      if (st === 'SUBSCRIBED') return console.log('📡 print_jobs — in ascolto cartellini');
+      console.warn(`⚠️  print_jobs Realtime: ${st} — riaggancio fra 5 s`);
+      if (riaggancio) return;
+      riaggancio = setTimeout(async () => {
+        riaggancio = null; canale = null;
+        try { await supabase.removeChannel(ch); } catch (_) {}
+        ascolta();
+      }, 5000);
+    });
+  }
+  ascolta();
 
   processPending();
-  /* 2s (era 5s): e' la rete di sicurezza quando Realtime non consegna
-     l'INSERT — piu' fitto = attesa peggiore piu' corta, costo trascurabile. */
-  setInterval(() => processPending().catch(() => {}), 2 * 1000);
+  /* 1s (era 2s, prima 5s): e' la rete di sicurezza quando Realtime non
+     consegna l'INSERT — piu' fitto = attesa peggiore piu' corta. */
+  setInterval(() => processPending().catch(() => {}), 1000);
   console.log('🏷️  Coda cartellini attiva');
 }
 

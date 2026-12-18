@@ -32,11 +32,12 @@ let invioInErrore = false;
    decidono (riconciliazione fra 5 min, wa_jobs in errore). */
 async function inviaWA(phone, testo, cosa) {
   try {
-    await waClient.sendMessage(phone, testo);
+    const msg = await waClient.sendMessage(phone, testo);
     if (invioInErrore) {
       invioInErrore = false;
       segnaStato('ok').catch(() => {});
     }
+    return msg; /* a chi serve l'ack (wa_jobs: «uscito davvero») */
   } catch (e) {
     invioInErrore = true;
     const msg = e && e.message ? e.message : String(e);
@@ -377,6 +378,17 @@ function initWaJobsQueue(supabase) {
     .update({ stato: 'sending' }).eq('id', id).eq('stato', 'pending')
     .select('*').maybeSingle()).data || null
 
+  /* sendMessage torna appena WhatsApp Web accetta il messaggio, non quando
+     esce: il 05/12/2026 sedici job 'sent' erano rimasti con l'orologio.
+     Inviato = ack >= 1 (arrivato al server di WhatsApp), atteso fino a 60 s. */
+  async function uscito(msg) {
+    for (let i = 0; i < 20; i++) {
+      if (((await msg.reload().catch(() => null)) || msg).ack >= 1) return true
+      await new Promise(r => setTimeout(r, 3000))
+    }
+    return false
+  }
+
   async function sendJob(job) {
     const phone = formatPhone(job.telefono)
     if (!phone) {
@@ -386,7 +398,12 @@ function initWaJobsQueue(supabase) {
     }
     try {
       await waDelay()
-      await inviaWA(phone, job.messaggio, `wa_jobs ${job.tipo}`)
+      const msg = await inviaWA(phone, job.messaggio, `wa_jobs ${job.tipo}`)
+      if (!(await uscito(msg))) {
+        // ritirato: non deve partire in ritardo e doppiare il Reinvia
+        await msg.delete().catch(() => {})
+        throw new Error('Non uscito da WhatsApp entro 60 s (messaggio ritirato): controllare il collegamento e reinviare')
+      }
       await supabase.from('wa_jobs').update({ stato: 'sent', sent_at: new Date().toISOString(), errore: null }).eq('id', job.id)
       console.log(`✅ wa_jobs ${job.tipo} inviato a ${job.telefono}`)
     } catch (e) {
@@ -448,17 +465,14 @@ function initWABot() {
   waClient = new Client({
     authStrategy: new LocalAuth({ dataPath: path.join(__dirname, '.wwebjs_auth') }),
     puppeteer: { headless: true, args: ['--no-sandbox', '--disable-setuid-sandbox'], timeout: 120000 },
-    /* Versione di WhatsApp Web: di norma quella corrente servita da WhatsApp.
-       Dal 08/09/2026 al 09/12/2026 era bloccata alla build 2.3000.1046900546
-       (whatsapp-web.js 1.34.7 non reggeva la rinomina `_serialized` → `$1`);
-       il 09/12 WhatsApp ha smesso di far spedire quella build (errore «t» su
-       ogni invio, bot «collegato»). whatsapp-web.js 1.34.8 supporta la
-       rinomina, quindi niente pin. Per bloccare di nuovo una build in
-       emergenza: WA_WEB_VERSION=<build> nel .env (cache locale, strict). */
-    ...(process.env.WA_WEB_VERSION ? {
-      webVersion: process.env.WA_WEB_VERSION,
-      webVersionCache: { type: 'local', path: path.join(__dirname, '.wwebjs_cache'), strict: true },
-    } : {}),
+    /* Versione di WhatsApp Web bloccata a una build che si sa funzionare con
+       whatsapp-web.js 1.34.8, servita dalla cache locale .wwebjs_cache/.
+       Storia: fino al 09/12/2026 il pin era 2.3000.1046900546, poi WhatsApp
+       ha smesso di servirla; senza pin si prende la build corrente, che puo'
+       rompersi a ogni rilascio di WhatsApp. Per cambiarla senza toccare il
+       codice: WA_WEB_VERSION=<build> nel .env. */
+    webVersion: process.env.WA_WEB_VERSION || '2.3000.1055837054',
+    webVersionCache: { type: 'local', path: path.join(__dirname, '.wwebjs_cache'), strict: true },
   });
 
   /* Stato per il gestionale (tabella stato_servizi, migration 161): il banner
