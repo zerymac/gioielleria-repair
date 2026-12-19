@@ -39,8 +39,11 @@ async function inviaWA(phone, testo, cosa) {
     }
     return msg; /* a chi serve l'ack (wa_jobs: «uscito davvero») */
   } catch (e) {
-    invioInErrore = true;
     const msg = e && e.message ? e.message : String(e);
+    /* «No LID for user» = il numero non e' su WhatsApp (es. un fisso, 19/12/2026):
+       e' un problema di quel numero, non del collegamento — niente banner. */
+    if (/No LID for user/i.test(msg)) throw e;
+    invioInErrore = true;
     segnaStato('errore', `WhatsApp collegato ma l'invio fallisce (${cosa}): ${msg}. `
       + 'Probabile aggiornamento di WhatsApp Web non supportato: controllare il log del print server '
       + 'e aggiornare whatsapp-web.js. I messaggi restano in coda e ripartono da soli appena torna a funzionare.').catch(() => {});
